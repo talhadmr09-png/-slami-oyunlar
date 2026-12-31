@@ -22,7 +22,7 @@ const prof={name:'',avatar:'😀',color:'#ffb627'}, link=new URLSearchParams(loc
 const esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const who=id=>esc(st.players.find(p=>p.id===id)?.name||'?');
 const btn=(label,js,off)=>`<button onclick="${js}" ${off?'disabled':''}>${label}</button>`;
-let step=0;
+let step=0, solo=false;
 const HOW=[['1. Kartını gör','Basılı tutup bak. İki kişi kelimeyi görür, sahtekâr görmez.'],['2. İpucu ver','Sıran gelince tek kelime yaz. Kelimenin kendisi ve kökü yasak.'],['3. Oyla','Tartışın ve sahtekârı bulun. Eşitlikte son savunma yapılır.']];
 const seen=()=>{try{return localStorage.seen}catch{return 1}};
 const play=()=>{step=0;nav(seen()?'guest':'how')};
@@ -30,7 +30,7 @@ const next=()=>{if(++step<3)return render();try{localStorage.seen=1}catch{}nav('
 const send=e=>{e.preventDefault();const i=document.getElementById('say');if(i.value.trim())io_.emit('chat',i.value);i.value=''};
 io_.on('chatlog',list=>{const l=document.getElementById('log');l.innerHTML=list.map(m=>`<div><b>${esc(m.by)}:</b> ${esc(m.text)}</div>`).join('')||'Henüz mesaj yok.';l.scrollTop=l.scrollHeight});
 const nav=s=>{screen=s;render()};
-const join=code=>io_.emit('join',{...prof,code,token:sessionStorage['t'+code]},r=>{if(r.error)return alert(r.error);me=r;sessionStorage.code=r.code;sessionStorage['t'+r.code]=r.token});
+const join=code=>io_.emit('join',{...prof,code,token:sessionStorage['t'+code]},r=>{if(r.error)return alert(r.error);me=r;sessionStorage.code=r.code;sessionStorage['t'+r.code]=r.token;if(solo){solo=false;io_.emit('bots')}});
 io_.on('connect',()=>sessionStorage.code&&join(sessionStorage.code));
 io_.on('state',s=>{if(s.phase==='dealing')secret=null;st=s;skew=s.now-Date.now();screen='game';render()});
 io_.on('secret',s=>secret=s);io_.on('oops',alert);
@@ -43,13 +43,13 @@ function render(){
  else if(screen==='guest')app.innerHTML=`<h2>Sen kimsin?</h2><input maxlength="14" placeholder="Takma ad" value="${esc(prof.name)}" oninput="prof.name=this.value">
  <div class="row">${['😀','😎','🤠','🥸','🧐'].map(a=>btn(a,`prof.avatar='${a}';render()`,prof.avatar===a)).join('')}</div>
  <input type="color" value="${prof.color}" aria-label="Koltuk rengi" onchange="prof.color=this.value">${btn('Devam et',"nav('hub')")}`;
- else if(screen==='hub')app.innerHTML=`<h2>Oyun seç</h2><div class="card"><h2>🎭 Word Imposter</h2><p>3 oyuncu</p>${btn('Oda kur',"join('')")}</div>
+ else if(screen==='hub')app.innerHTML=`<h2>Oyun seç</h2><div class="card"><h2>🎭 Word Imposter</h2><p>3 oyuncu</p>${btn('Oda kur',"solo=false;join('')")}<p></p>${btn('🤖 Tek başıma oyna',"solo=true;join('')")}</div>
  <input id="code" maxlength="4" placeholder="Oda kodu" value="${esc(link)}">${btn('Odaya katıl',"join(document.getElementById('code').value.toUpperCase()||' ')")}
  <div class="row">${['🎨 Sketch','🧠 Trivia','⚡ Reflex'].map(g=>btn(g+'<br><small>Yakında</small>','',true)).join('')}</div>`;
  else{
   const p=st.players.find(x=>x.id===me?.id)||{}, f=st.phase, host=st.host===me?.id, res=st.result;
   let body='';
-  if(f==='lobby')body=`<h2>Oda ${st.code}</h2>${btn('Davet bağlantısını kopyala',`navigator.clipboard.writeText(location.origin+'?room=${st.code}')`)}${btn(p.ready?'Hazır değil':'Hazırım',"io_.emit('ready')")}${host?btn('Turu başlat',"io_.emit('start')",st.players.length<3||st.players.some(x=>!x.ready)):''}`;
+  if(f==='lobby')body=`<h2>Oda ${st.code}</h2>${btn('Davet bağlantısını kopyala',`navigator.clipboard.writeText(location.origin+'?room=${st.code}')`)}${btn(p.ready?'Hazır değil':'Hazırım',"io_.emit('ready')")}${host&&st.players.length<3?btn('🤖 Boş koltuklara yapay zekâ ekle',"io_.emit('bots')"):''}${host?btn('Turu başlat',"io_.emit('start')",st.players.length<3||st.players.some(x=>!x.ready)):''}`;
   if(f==='dealing')body='<div class="card pop">Kartlar dağıtılıyor…</div>';
   if(f==='reveal')body=card()+btn('Gördüm',"io_.emit('ready')",p.ready);
   if(f==='defense')body='<h2>Eşitlik! Son savunma: 10 saniye</h2>';
