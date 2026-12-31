@@ -6,10 +6,10 @@ import { randomUUID, randomInt } from 'crypto';
 type Phase = 'defense'|'lobby'|'dealing'|'reveal'|'clue'|'vote'|'result';
 interface Player { id:string; token:string; sid:string; name:string; avatar:string; color:string; ready:boolean; online:boolean; score:number }
 interface Word { word:string; category:string }
-interface Room { round:number; first:number; tie:boolean; code:string; host:string; game:string; phase:Phase; players:Player[]; used:string[]; category:string; endsAt:number;
+interface Room { chat:{by:string;text:string}[]; round:number; first:number; tie:boolean; code:string; host:string; game:string; phase:Phase; players:Player[]; used:string[]; category:string; endsAt:number;
   turn:number; clues:{by:string;text:string}[]; votes:Record<string,string>; candidates:string[]; secret?:Word; imposter?:string; result?:object; timer?:NodeJS.Timeout }
 
-const PACK:Word[] = [['Baklava','Yiyecek'],['Penguen','Hayvan'],['Hamam','Mekân'],['Semaver','Eşya'],['Berber','Meslek'],['Pusula','Eşya'],['Karpuz','Yiyecek'],['Kirpi','Hayvan']].map(([word,category])=>({word,category}));
+const PACK:Word[] = [['Abdest', 'İbadet'], ['Ezan', 'İbadet'], ['Zekât', 'İbadet'], ['Oruç', 'İbadet'], ['Namaz', 'İbadet'], ['Umre', 'İbadet'], ['Sadaka', 'İbadet'], ['Cami', 'Mekân'], ['Kâbe', 'Mekân'], ['Medrese', 'Mekân'], ['Minare', 'Mekân'], ['Mihrap', 'Mekân'], ['Minber', 'Mekân'], ['Şadırvan', 'Mekân'], ['Ramazan', 'Zaman'], ['Bayram', 'Zaman'], ['Sahur', 'Zaman'], ['İftar', 'Zaman'], ['Kandil', 'Zaman'], ['Tesbih', 'Eşya'], ['Seccade', 'Eşya'], ['Rahle', 'Eşya'], ['Takke', 'Eşya'], ['Misvak', 'Eşya'], ['Hurma', 'Eşya']].map(([word,category])=>({word,category}));
 const norm=(t:string)=>t.normalize('NFC').toLocaleLowerCase('tr').replace(/ı/g,'i');
 // exact word, suffixed root (with consonant softening) or a truncated root
 const hits=(clue:string,secret:string)=>{const c=norm(clue),w=norm(secret);return [w.replace(/ /g,''),...w.split(' ')].filter(p=>p.length>2).some(p=>{
@@ -26,7 +26,7 @@ async function pickWord(used:string[]):Promise<Word> {
     const res = await fetch('https://api.anthropic.com/v1/messages', { method:'POST', signal:AbortSignal.timeout(6000),
       headers:{'x-api-key':key,'anthropic-version':'2023-06-01','content-type':'application/json'},
       body:JSON.stringify({ model:'claude-haiku-5-5', max_tokens:1000, messages:[{role:'user',content:
-        `Pick one secret Turkish word (category in Turkish too) for a 3-player imposter party game. It must be a concrete, widely known, family-friendly noun that allows many indirect clues. The category must be broad enough not to give the word away. Do not use: ${used.join(', ')||'none'}. Random seed: ${randomInt(1e6)}. Reply with JSON only: {"word":"...","category":"..."}`}] }) });
+        `Pick one secret Turkish word from everyday Islamic life, such as worship, places, times or objects (category in Turkish too). Never use names of God, prophets, angels, companions or other revered persons, or names of holy books for a 3-player imposter party game. It must be a concrete, widely known, family-friendly noun that allows many indirect clues. The category must be broad enough not to give the word away. Do not use: ${used.join(', ')||'none'}. Random seed: ${randomInt(1e6)}. Reply with JSON only: {"word":"...","category":"..."}`}] }) });
     const data:any = await res.json();
     const w = JSON.parse(data.content.find((b:any)=>b.type==='text').text.match(/\{[\s\S]*\}/)![0]);
     if (typeof w.word==='string' && typeof w.category==='string' && !used.includes(w.word.toLowerCase())) return w;
@@ -82,7 +82,7 @@ io.on('connection',(s:Socket)=>{
     if (typeof ack!=='function') return;
     let code=clean(d?.code,4).toUpperCase();
     if (!code) { do code=Array.from({length:4},()=>'ABCDEFGHJKMNPQRSTUVWXYZ'[randomInt(23)]).join(''); while(rooms.has(code));
-      rooms.set(code,{code,host:'',game:'imposter',round:0,first:0,tie:false,phase:'lobby',players:[],used:[],category:'',endsAt:0,turn:0,clues:[],votes:{},candidates:[]}); }
+      rooms.set(code,{code,host:'',game:'imposter',chat:[],round:0,first:0,tie:false,phase:'lobby',players:[],used:[],category:'',endsAt:0,turn:0,clues:[],votes:{},candidates:[]}); }
     const room=rooms.get(code); if(!room) return ack({error:'Bu kodla oda yok.'});
     let p=room.players.find(x=>x.token===d?.token);
     if (!p) {
@@ -91,12 +91,16 @@ io.on('connection',(s:Socket)=>{
       room.players.push(p); room.host ||= p.id;
     }
     r=room; me=p; p.sid=s.id; p.online=true; s.join(code);
-    ack({id:p.id,token:p.token,code}); sync(room); deal(room,p);
+    ack({id:p.id,token:p.token,code}); sync(room); deal(room,p); s.emit('chatlog',room.chat);
   });
   s.on('ready',()=>{ if(!r||!me) return;
     if(r.phase==='lobby'){ me.ready=!me.ready; sync(r); }
     else if(r.phase==='reveal'){ me.ready=true; r.players.every(p=>p.ready)?clue(r):sync(r); } });
   s.on('start',()=>{ if(r && me?.id===r.host && (r.phase==='result' || (r.phase==='lobby' && r.players.length===3 && r.players.every(p=>p.ready)))) start(r); });
+  let last=0;
+  s.on('chat',(t:unknown)=>{ if(!r||!me||!['lobby','vote','defense','result'].includes(r.phase)||Date.now()-last<800) return;
+    const text=clean(t,120); if(!text) return; last=Date.now();
+    r.chat=[...r.chat,{by:me.name,text}].slice(-30); io.to(r.code).emit('chatlog',r.chat); });
   s.on('clue',(t:unknown)=>{ if(!r||!me||r.phase!=='clue'||speaker(r).id!==me.id) return;
     const text=clean(t,24); if(!ONE.test(text)) return s.emit('oops','Tek kelime yaz: boşluk ve noktalama yok.');
     // Only word-holders are checked, so a rejection cannot help the imposter guess.

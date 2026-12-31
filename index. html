@@ -12,7 +12,9 @@ button:active{transform:translateY(4px);box-shadow:0 1px 0 var(--ink)}button:dis
 #peek{height:180px;font-size:32px;background:var(--pink);user-select:none;-webkit-user-select:none;touch-action:none}
 .pop{animation:pop .7s cubic-bezier(.2,1.6,.4,1)}@keyframes pop{from{transform:scale(.3) rotate(-12deg)}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cols .card{padding:8px;overflow-wrap:anywhere}.cols button{padding:8px}
+#chat{padding-top:0}#log{max-height:160px;overflow-y:auto;overflow-wrap:anywhere}#chat form{display:flex;gap:8px}#chat form button{width:auto}
 </style><main id="app"></main>
+<main id="chat" hidden><div class="card" id="log"></div><form onsubmit="send(event)"><input id="say" maxlength="120" placeholder="Mesaj yaz" autocomplete="off"><button>Gönder</button></form></main>
 <script src="/socket.io/socket.io.js"></script><script>
 const io_=io(), app=document.getElementById('app');
 let screen='splash', st=null, me=null, secret=null, skew=0;
@@ -20,6 +22,13 @@ const prof={name:'',avatar:'😀',color:'#ffb627'}, link=new URLSearchParams(loc
 const esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const who=id=>esc(st.players.find(p=>p.id===id)?.name||'?');
 const btn=(label,js,off)=>`<button onclick="${js}" ${off?'disabled':''}>${label}</button>`;
+let step=0;
+const HOW=[['1. Kartını gör','Basılı tutup bak. İki kişi kelimeyi görür, sahtekâr görmez.'],['2. İpucu ver','Sıran gelince tek kelime yaz. Kelimenin kendisi ve kökü yasak.'],['3. Oyla','Tartışın ve sahtekârı bulun. Eşitlikte son savunma yapılır.']];
+const seen=()=>{try{return localStorage.seen}catch{return 1}};
+const play=()=>{step=0;nav(seen()?'guest':'how')};
+const next=()=>{if(++step<3)return render();try{localStorage.seen=1}catch{}nav('guest')};
+const send=e=>{e.preventDefault();const i=document.getElementById('say');if(i.value.trim())io_.emit('chat',i.value);i.value=''};
+io_.on('chatlog',list=>{const l=document.getElementById('log');l.innerHTML=list.map(m=>`<div><b>${esc(m.by)}:</b> ${esc(m.text)}</div>`).join('')||'Henüz mesaj yok.';l.scrollTop=l.scrollHeight});
 const nav=s=>{screen=s;render()};
 const join=code=>io_.emit('join',{...prof,code,token:sessionStorage['t'+code]},r=>{if(r.error)return alert(r.error);me=r;sessionStorage.code=r.code;sessionStorage['t'+r.code]=r.token});
 io_.on('connect',()=>sessionStorage.code&&join(sessionStorage.code));
@@ -29,7 +38,8 @@ const seats=()=>`<div class="row">${[0,1,2].map(i=>{const p=st.players[i];return
 const card=()=>`<button id="peek">Görmek için basılı tut</button>`;
 function render(){
  const old=document.getElementById('clue')?.value||'';
- if(screen==='splash')app.innerHTML=`<h1>Arcade<br>Hub 🎭</h1><div class="card">İki kişi kelimeyi bilir, biri blöf yapar. İpucu verin, tartışın, oylayın.</div>${btn('Oyna',"nav('guest')")}`;
+ if(screen==='splash')app.innerHTML=`<h1>Arcade<br>Hub 🎭</h1><div class="card">İki kişi kelimeyi bilir, biri blöf yapar. İpucu verin, tartışın, oylayın.</div>${btn('Oyna',"play()")}${btn('Nasıl oynanır?',"step=0;nav('how')")}`;
+ else if(screen==='how')app.innerHTML=`<div class="card pop"><h2>${HOW[step][0]}</h2><p>${HOW[step][1]}</p></div>${btn(step<2?'İleri':'Anladım','next()')}`;
  else if(screen==='guest')app.innerHTML=`<h2>Sen kimsin?</h2><input maxlength="14" placeholder="Takma ad" value="${esc(prof.name)}" oninput="prof.name=this.value">
  <div class="row">${['😀','😎','🤠','🥸','🧐'].map(a=>btn(a,`prof.avatar='${a}';render()`,prof.avatar===a)).join('')}</div>
  <input type="color" value="${prof.color}" aria-label="Koltuk rengi" onchange="prof.color=this.value">${btn('Devam et',"nav('hub')")}`;
@@ -49,6 +59,7 @@ function render(){
   if(f==='result')body=`<div class="card pop"><h2>${who(res.imposter)} sahtekârdı</h2><p>${res.caught?'Yakalandı!':'Kaçtı!'} Kelime: <b>${esc(res.word)}</b>.</p>${Object.entries(res.votes).map(([a,b])=>`${who(a)} → ${who(b)}<br>`).join('')}</div>${host?btn('Tekrar oyna',"io_.emit('start')"):'<p>Oda sahibi bekleniyor.</p>'}`;
   app.innerHTML=`<div class="row"><b>${esc(st.category||'Lobi')}</b><b id="time" style="text-align:right"></b></div>${seats()}${body}`;
  }
+ document.getElementById('chat').hidden=!(screen==='game'&&['lobby','vote','defense','result'].includes(st.phase));
  const i=document.getElementById('clue');if(i)i.value=old;
  const k=document.getElementById('peek');if(k){const hide=()=>k.textContent='Görmek için basılı tut';
   k.onpointerdown=()=>k.textContent=!secret?'…':secret.imposter?'Sahtekâr sensin! 🤫 Çaktırma':secret.word;
